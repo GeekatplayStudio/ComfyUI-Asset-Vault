@@ -25,6 +25,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -137,6 +138,41 @@ def test_no_ai_tool_attribution_in_the_launcher():
     """C6 — the product is authored by Geekatplay, full stop."""
     hits = bare_token_hits(launcher_text())
     assert not hits, f"C6 violation: the launcher mentions {hits}"
+
+
+def test_posix_report_handles_null_health_counts(tmp_path):
+    """A healthy optional service can have both message and count set to null."""
+    bash = shutil.which("bash")
+    if os.name != "posix" or not bash:
+        pytest.skip("requires the POSIX launcher and Bash")
+
+    # Exercise the actual report including set -e. Only the HTTP calls are fake.
+    probe = r'''
+python3() { "$TEST_PYTHON" "$@"; }
+curl() {
+    case "${!#}" in
+        */ping) echo '{"pong":true}' ;;
+        */system/health) echo '{"status":"degraded","checks":[
+            {"id":"civitai","status":"ok","message":null,"count":null,"items":null},
+            {"id":"ollama","status":"ok"},
+            {"id":"integrity","status":"ok","count":0},
+            {"id":"partial_downloads","status":"warn","count":1,"items":[{"name":"sample.part"}]}
+        ]}' ;;
+        *) echo '{}' ;;
+    esac
+}
+source ./show_service_status.sh
+'''
+    result = subprocess.run(  # noqa: S603
+        [bash, "--noprofile", "--norc", "-c", probe], cwd=REPO,
+        env={**os.environ, "TEST_PYTHON": sys.executable, "TMPDIR": str(tmp_path)},
+        capture_output=True, text=True, timeout=20, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    for service in ("civitai", "ollama", "integrity"):
+        assert f"[OK] Health/{service} ready" in result.stdout
+    assert "[WARN] Health/partial_downloads 1 item(s): sample.part" in result.stdout
+    assert "[WARN] Asset attention" in result.stdout
 
 
 # ---------------------------------------------------------------------------
