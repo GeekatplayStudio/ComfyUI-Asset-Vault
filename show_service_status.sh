@@ -126,12 +126,14 @@ for check in health.get("checks", []):
     else:
         state = {"ok": "OK", "warn": "WARN"}.get(status, "FAIL")
     detail = (check.get("message") or "").strip()
-    if not detail and check.get("count", 0) > 0:
+    # HealthCheck serializes an unset count as null on services such as Ollama.
+    count = check.get("count") or 0
+    if not detail and count > 0:
         examples = []
         for item in (check.get("items") or [])[:3]:
             examples.append(item.get("name") or item.get("path")
                             or item.get("package") or "item")
-        detail = "%s item(s): %s" % (check["count"], ", ".join(examples))
+        detail = "%s item(s): %s" % (count, ", ".join(examples))
     if not detail:
         detail = "ready"
     line(state, "Health/%s" % cid, detail)
